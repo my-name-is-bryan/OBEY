@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>OBEY</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;}
+#c{display:block;width:100%;height:100%;outline:none;}
+#hud{position:fixed;top:14px;left:50%;transform:translateX(-50%);color:#ccc;font:700 12px 'Courier New',mono;letter-spacing:3px;pointer-events:none;z-index:20;padding:7px 16px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.7);text-align:center;min-width:180px;}
+#hud .tm{color:#ffcc88;font-size:16px;margin-top:3px;}
+#hud .tm.lo{color:#ff4444;}
+#dlg{position:fixed;bottom:68px;left:50%;transform:translateX(-50%);max-width:min(90vw,460px);padding:11px 17px;background:rgba(0,0,0,.92);border:1px solid rgba(255,255,255,.12);color:#bbb;font:12px 'Courier New',mono;text-align:center;pointer-events:none;z-index:20;opacity:0;transition:opacity .2s;}
+#dlg.on{opacity:1;}
+#inv{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);color:#888;font:11px 'Courier New',mono;letter-spacing:2px;pointer-events:none;z-index:20;padding:4px 12px;border:1px solid rgba(255,255,255,.07);background:rgba(0,0,0,.5);}
+#tip{position:fixed;top:56px;left:50%;transform:translateX(-50%);color:#444;font:10px 'Courier New',mono;pointer-events:none;z-index:20;text-align:center;}
+#xh{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.4);pointer-events:none;z-index:20;transition:transform .08s,background .08s;}
+#dng{position:fixed;inset:0;pointer-events:none;z-index:9;opacity:0;background:radial-gradient(ellipse at 50% 50%,transparent 5%,rgba(120,0,0,.95) 100%);transition:opacity .3s;}
+#end{position:fixed;inset:0;background:#000;z-index:100;display:none;align-items:center;justify-content:center;}
+#end.on{display:flex;}
+#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;color:#ccc;font:13px 'Courier New',mono;z-index:200;}
+#pause{position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:150;display:none;align-items:center;justify-content:center;}
+#pause.on{display:flex;}
+#pause .pbox{color:#555;font:700 14px 'Courier New',mono;letter-spacing:5px;text-align:center;border:1px solid rgba(255,255,255,.08);padding:28px 44px;}
+</style>
+</head>
+<body>
+<div id="load">Loading OBEY…</div>
+<canvas id="c" tabindex="0"></canvas>
+<div id="dng"></div>
+<div id="hud">ITEMS: 0 / 10<div class="tm" id="tmEl"></div></div>
+<div id="dlg"></div>
+<div id="inv">INVENTORY: empty</div>
+<div id="xh"></div>
+<div id="tip">WASD · mouse: look · click: pick up / deliver · P: pause</div>
+<div id="end"></div>
+<div id="pause"><div class="pbox">PAUSED<br><br><span style="font-size:10px;color:#333;">PRESS P OR ESC TO RESUME</span></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){'use strict';
+
+if(typeof THREE==='undefined'){document.getElementById('load').textContent='Error: you need a connection.';return;}
+
+const EYE = 1.72;
+const PR  = 0.30;
+const TASK_T = 45;
+
+const SPAWN   = {x:0, y:EYE, z:27};
+const DAD_POS = {x:0, z:23};
+
+/* ── DOM ── */
+const canvas = document.getElementById('c');
+const loadEl = document.getElementById('load');
+const hudEl  = document.getElementById('hud');
+const tmEl   = document.getElementById('tmEl');
+const dlgEl  = document.getElementById('dlg');
+const invEl  = document.getElementById('inv');
+const dngEl  = document.getElementById('dng');
+const endEl  = document.getElementById('end');
+const xhEl   = document.getElementById('xh');
+const pauseEl= document.getElementById('pause');
+
+/* ── RENDERER ── */
+const renderer = new THREE.WebGLRenderer({canvas, antialias:false});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.setSize(innerWidth, innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0d10);
+scene.fog = new THREE.Fog(0x0d0d10, 22, 50);
+
+const cam = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, .06, 60);
+cam.rotation.order = 'YXZ';
+scene.add(cam);
+
+scene.add(new THREE.AmbientLight(0x607080, 1.2));
+scene.add(new THREE.HemisphereLight(0x8899bb, 0x221811, 0.6));
+
+const torch  = new THREE.SpotLight(0xfff0dc,1.3,18,Math.PI/5,.5,1.4);
+const torchT = new THREE.Object3D(); torchT.position.set(0,0,-1);
+cam.add(torchT); torch.target=torchT; cam.add(torch);
+cam.add(new THREE.PointLight(0x334466,.6,4));
+
+/* ── MATERIALES ESCENARIO ── */
+const M = {
+  floor: new THREE.MeshLambertMaterial({color:0x2a2520}),
+  wall:  new THREE.MeshLambertMaterial({color:0x484038}),
+  ceil:  new THREE.MeshLambertMaterial({color:0x383030}),
+  steel: new THREE.MeshLambertMaterial({color:0x556070}),
+  wood:  new THREE.MeshLambertMaterial({color:0x5a3a1e}),
+  dark:  new THREE.MeshLambertMaterial({color:0x1a1614}),
+  crate: new THREE.MeshLambertMaterial({color:0x6a4e2a}),
+};
+
+/* ══════════════════════════════════════════════════════
+   COLORES DE OBJETOS — un color por nombre, sin repetir.
+   El padre pide "algo de color X". Cualquier objeto
+   de ese colorKey es válido para entregar.
+══════════════════════════════════════════════════════ */
+const COLORS = {
+  rojo:     {hex:0xe0201f, label:'RED'},
+  azul:     {hex:0x1c4fd6, label:'BLUE'},
+  verde:    {hex:0x1f9e3c, label:'GREEN'},
+  amarillo: {hex:0xf4d300, label:'YELLOW'},
+  naranja:  {hex:0xff7a00, label:'ORANGE'},
+  blanco:   {hex:0xf2f2f0, label:'WHITE'},
+  negro:    {hex:0x161616, label:'BLACK'},
+  rosa:     {hex:0xff6fae, label:'PINK'},
+  morado:   {hex:0x8e2db5, label:'PURPLE'},
+  celeste:  {hex:0x6cc7f0, label:'LIGHT BLUE'},
+};
+
+/* ══════════════════════════════════════════════════════
+   COLISIONES (2D)
+══════════════════════════════════════════════════════ */
+const walls = [];
+function addWall(cx,cz,hw,hd){ walls.push({x0:cx-hw,x1:cx+hw,z0:cz-hd,z1:cz+hd}); }
+
+function box(cx,cy,cz, w,h,d, mat, collide){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
+  m.position.set(cx,cy,cz); scene.add(m);
+  if(collide) addWall(cx,cz, w/2+.01, d/2+.01);
+  return m;
+}
+function mkFloor(cx,cz,w,d){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,.1,d), M.floor);
+  m.position.set(cx,-.05,cz); scene.add(m);
+}
+function mkWall(cx,cz,w,h,d){ box(cx,h/2,cz,w,h,d,M.wall,true); }
+function pl(x,y,z,i,c){
+  const l=new THREE.PointLight(c||0xffeedd,i||1.5,14);
+  l.position.set(x,y,z); scene.add(l);
+}
+
+/* ══════════════════════════════════════════════════════
+   CONSTRUCCIÓN DE LA NAVE
+   Nave: x=-15..15, z=0..30. Suelo y=0, techo y=4.
+
+   Superficies para objetos:
+   ┌─────────────────────────────────────────────────┐
+   │  Estante A  x=-12  cz=4.5  baldas y=0.53/1.18/1.83
+   │  Estante B  x=-12  cz=6.5  baldas y=0.53/1.18/1.83
+   │  Estante C  x= 12  cz=4.5  baldas y=0.53/1.18/1.83
+   │  Estante D  x= 12  cz=6.5  baldas y=0.53/1.18/1.83
+   │  Estante E  x=  0  cz=3.5  baldas y=0.53/1.18/1.83
+   │  Estante F  x=  0  cz=5.5  baldas y=0.53/1.18/1.83
+   │  Mesa 1     cx=-6  cz=13   tablero tope y=0.81
+   │  Mesa 2     cx= 6  cz=13   tablero tope y=0.81
+   │  Mesa 3     cx= 0  cz=17   tablero tope y=0.81
+   └─────────────────────────────────────────────────┘
+
+   BALDA: box(cx, balda_y, cz, 3.0, 0.06, 0.9)
+     → tope = balda_y + 0.03
+     → objeto debe tener pos_y = balda_y + 0.03   (el group se posiciona ahí,
+       y la malla interna tiene position.y = semialtura del objeto)
+   TABLERO MESA: box(cx, 0.78, cz, 2.0, 0.06, 1.0)
+     → tope = 0.78 + 0.03 = 0.81
+══════════════════════════════════════════════════════ */
+const RW=15, RZ0=0, RZ1=30, H=4.0;
+
+/* Topes de superficies (y donde se posa el group del objeto) */
+const SY = {
+  shelfLo:  0.50 + 0.03,   // 0.53
+  shelfMid: 1.15 + 0.03,   // 1.18
+  shelfHi:  1.80 + 0.03,   // 1.83
+  mesa:     0.78 + 0.03,   // 0.81
+};
+
+function buildShelf(cx, cz){
+  const w=3.0, d=0.9, th=0.06;
+  const bys=[0.50, 1.15, 1.80];
+  // montantes verticales (con colisión para que el jugador no los atraviese)
+  box(cx,      1.2, cz, .10, 2.4, d+.05, M.steel, true);
+  box(cx+1.47, 1.2, cz, .10, 2.4, d+.05, M.steel, false);
+  box(cx-1.47, 1.2, cz, .10, 2.4, d+.05, M.steel, false);
+  // baldas (sin colisión individual — el bloque central ya cubre)
+  for(const by of bys) box(cx, by, cz, w, th, d, M.wood, false);
+}
+
+function buildMesa(cx, cz){
+  box(cx, 0.78, cz, 2.0, 0.06, 1.0, M.wood, false);
+  for(const [dx,dz] of [[-0.9,.45],[0.9,.45],[-0.9,-.45],[0.9,-.45]])
+    box(cx+dx, 0.39, cz+dz, .06,.78,.06, M.dark, false);
+  // colisión de la mesa completa
+  addWall(cx, cz, 1.0+.01, 0.5+.01);
+}
+
+function buildCrate(cx,cz,w,d,h){ box(cx,h/2,cz,w,h,d,M.crate,false); }
+
+function build(){
+  mkFloor(0, (RZ0+RZ1)/2, RW*2, RZ1-RZ0);
+  // techo visual
+  const ct=new THREE.Mesh(new THREE.BoxGeometry(RW*2,.12,RZ1-RZ0),M.ceil);
+  ct.position.set(0,H+.06,(RZ0+RZ1)/2); scene.add(ct);
+  // paredes exteriores
+  mkWall(0,RZ1,RW*2,H,.3);
+  mkWall(0,RZ0,RW*2,H,.3);
+  mkWall(-RW,(RZ0+RZ1)/2,.3,H,RZ1-RZ0);
+  mkWall( RW,(RZ0+RZ1)/2,.3,H,RZ1-RZ0);
+  // columnas
+  for(const [cx,cz] of [[-8,8],[-8,15],[-8,22],[8,8],[8,15],[8,22]])
+    box(cx,H/2,cz,.4,H,.4,M.steel,true);
+  // estantes
+  buildShelf(-12, 4.5);
+  buildShelf(-12, 6.5);
+  buildShelf( 12, 4.5);
+  buildShelf( 12, 6.5);
+  buildShelf(  0, 3.5);
+  buildShelf(  0, 5.5);
+  // mesas
+  buildMesa(-6, 13);
+  buildMesa( 6, 13);
+  buildMesa( 0, 17);
+  // cajas decorativas (sin colisión, sin objetos encima)
+  buildCrate(-10,21,1.2,1.2,1.0);
+  buildCrate(-6, 24,0.9,0.9,0.9);
+  buildCrate( 5, 22,1.1,1.1,0.8);
+  buildCrate( 11,25,1.0,1.3,1.0);
+  buildCrate(-3, 20.5,0.8,0.8,0.7);
+  // iluminación
+  pl(0,3.6,5,1.4); pl(-10,3.6,5,1.0); pl(10,3.6,5,1.0);
+  pl(0,3.6,15,1.6); pl(-8,3.6,13,1.0); pl(8,3.6,13,1.0);
+  pl(0,3.6,25,1.2); pl(-10,3.6,24,0.9); pl(10,3.6,24,0.9);
+}
+build();
+
+/* ══════════════════════════════════════════════════════
+   PADRE
+══════════════════════════════════════════════════════ */
+const MB=new THREE.MeshLambertMaterial({color:0x050508});
+const ME=new THREE.MeshBasicMaterial({color:0xffffff});
+function buildFather(){
+  const g=new THREE.Group();
+  function cyl(r1,r2,h,x,y,z,rx,rz,m){
+    const o=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,6),m||MB);
+    o.position.set(x,y,z);if(rx)o.rotation.x=rx;if(rz)o.rotation.z=rz;g.add(o);
+  }
+  cyl(.09,.06,2.2,-.22,2.6,0,0,-.12);cyl(.08,.055,2.5,.22,2.7,.08,.18,-.1);
+  cyl(.06,.035,2,-.28,1.05,.28,.55,0);cyl(.055,.03,2.2,.3,.95,.22,.48,-.06);
+  const tr=new THREE.Mesh(new THREE.CylinderGeometry(.18,.3,4.2,8),MB);tr.position.y=4.8;g.add(tr);
+  const sh=new THREE.Mesh(new THREE.BoxGeometry(1.6,.2,.28),MB);sh.position.set(0,6.8,0);sh.rotation.z=.18;g.add(sh);
+  cyl(.065,.042,2.8,-.9,5.5,0,0,.55);cyl(.042,.025,2.5,-2.05,4.1,.22,0,-.4);
+  cyl(.06,.038,3,.9,5.4,0,0,-.5);cyl(.038,.022,2.8,2.15,3.85,.32,0,-.52);
+  const hg=new THREE.SphereGeometry(.28,9,11);
+  const hp=hg.attributes.position;
+  for(let i=0;i<hp.count;i++){hp.setY(i,hp.getY(i)*2.8);hp.setX(i,hp.getX(i)*.75);}
+  hp.needsUpdate=true;hg.computeVertexNormals();
+  const head=new THREE.Mesh(hg,MB);head.position.set(.08,8,0);head.rotation.z=.12;g.add(head);
+  const eL=new THREE.Mesh(new THREE.SphereGeometry(.065,8,8),ME);eL.position.set(-.16,8.12,.22);eL.scale.set(1,1.6,.6);g.add(eL);
+  const eR=new THREE.Mesh(new THREE.SphereGeometry(.05,8,8),ME);eR.position.set(.17,8.05,.22);eR.scale.set(1,1.3,.6);g.add(eR);
+  const eGlow=new THREE.PointLight(0xffffff,1.6,8);eGlow.position.set(0,8.1,.7);g.add(eGlow);
+  g.scale.setScalar(.52);
+  return{group:g,head,eGlow};
+}
+const father=buildFather();
+father.group.position.set(DAD_POS.x,0,DAD_POS.z);
+father.group.rotation.y=Math.PI;
+scene.add(father.group);
+
+/* ══════════════════════════════════════════════════════
+   OBJETOS
+   pos: [x, surface_y, z]
+   surface_y = tope de la superficie (SY.shelfLo, etc.)
+   La malla interna tiene position.y = semialtura del objeto,
+   por lo que queda perfectamente apoyada sin hundirse ni flotar.
+
+   colorKey: clave de COLORS. Todos distintos entre sí salvo
+   cuando hay más de 10 objetos (se reusan colores, pero nunca
+   dos objetos del mismo color están en el mismo estante).
+
+   El padre pide "algo de color X" — válido cualquier objeto
+   con ese colorKey que no haya sido recogido aún.
+══════════════════════════════════════════════════════ */
+/*
+  POSICIONES SEGURAS:
+  Estante cx,cz  w=3.0 d=0.9  →  x ∈ [cx-1.2, cx+1.2]  z ∈ [cz-0.3, cz+0.3]
+  Mesa    cx,cz  w=2.0 d=1.0  →  x ∈ [cx-0.8, cx+0.8]  z ∈ [cz-0.4, cz+0.4]
+  Todos los objetos quedan dentro de la superficie, sin atravesar nada.
+*/
+const ITEMS = [
+  // ── ESTANTE x=-12, cz=4.5  (x: -13.2..−10.8  z: 4.2..4.8)
+  {id:'i01', colorKey:'rojo',     type:'cup',    pos:[-12.6, SY.shelfLo,  4.5]},
+  {id:'i02', colorKey:'azul',     type:'book',   pos:[-12.0, SY.shelfMid, 4.5]},
+  {id:'i03', colorKey:'verde',    type:'vase',   pos:[-11.4, SY.shelfHi,  4.5]},
+
+  // ── ESTANTE x=-12, cz=6.5  (x: -13.2..−10.8  z: 6.2..6.8)
+  {id:'i04', colorKey:'amarillo', type:'ball',   pos:[-12.6, SY.shelfLo,  6.5]},
+  {id:'i05', colorKey:'naranja',  type:'box',    pos:[-12.0, SY.shelfMid, 6.5]},
+  {id:'i06', colorKey:'blanco',   type:'disc',   pos:[-11.4, SY.shelfHi,  6.5]},
+
+  // ── ESTANTE x=12, cz=4.5  (x: 10.8..13.2  z: 4.2..4.8)
+  {id:'i07', colorKey:'negro',    type:'remote', pos:[ 11.4, SY.shelfLo,  4.5]},
+  {id:'i08', colorKey:'rosa',     type:'bag',    pos:[ 12.0, SY.shelfMid, 4.5]},
+  {id:'i09', colorKey:'morado',   type:'frame',  pos:[ 12.6, SY.shelfHi,  4.5]},
+
+  // ── ESTANTE x=12, cz=6.5  (x: 10.8..13.2  z: 6.2..6.8)
+  {id:'i10', colorKey:'celeste',  type:'key',    pos:[ 11.4, SY.shelfLo,  6.5]},
+  {id:'i11', colorKey:'rojo',     type:'towel',  pos:[ 12.0, SY.shelfMid, 6.5]},
+  {id:'i12', colorKey:'azul',     type:'vase',   pos:[ 12.6, SY.shelfHi,  6.5]},
+
+  // ── ESTANTE x=0, cz=3.5  (x: -1.2..1.2  z: 3.2..3.8)
+  {id:'i13', colorKey:'verde',    type:'cup',    pos:[  0.5, SY.shelfLo,  3.5]},
+  {id:'i14', colorKey:'amarillo', type:'book',   pos:[ -0.5, SY.shelfMid, 3.5]},
+
+  // ── ESTANTE x=0, cz=5.5  (x: -1.2..1.2  z: 5.2..5.8)
+  {id:'i15', colorKey:'naranja',  type:'ball',   pos:[  0.5, SY.shelfLo,  5.5]},
+  {id:'i16', colorKey:'blanco',   type:'fork',   pos:[ -0.5, SY.shelfMid, 5.5]},
+
+  // ── MESA x=-6, z=13  (x: -6.8..-5.2  z: 12.6..13.4)
+  {id:'i17', colorKey:'negro',    type:'box',    pos:[ -6.3, SY.mesa,    13.0]},
+  {id:'i18', colorKey:'rosa',     type:'disc',   pos:[ -5.5, SY.mesa,    13.0]},
+
+  // ── MESA x=6, z=13  (x: 5.2..6.8  z: 12.6..13.4)
+  {id:'i19', colorKey:'morado',   type:'cup',    pos:[  5.5, SY.mesa,    13.0]},
+  {id:'i20', colorKey:'celeste',  type:'remote', pos:[  6.3, SY.mesa,    13.0]},
+];
+
+/* Añadimos a cada item los datos derivados de COLORS */
+ITEMS.forEach(it=>{
+  const c=COLORS[it.colorKey];
+  it.color=c.hex;
+  it.label=c.label; // el padre usa esto para pedir
+});
+
+/* ── GEOMETRÍAS DE OBJETOS ──
+   position.y interno = semialtura, para que la base quede en y=0
+   y el group.position.y = tope de la superficie → objeto apoyado exacto.
+*/
+function makeMesh(def){
+  const g   = new THREE.Group();
+  const mat = new THREE.MeshPhongMaterial({color:def.color, shininess:4, specular:0x111111});
+  let m;
+  switch(def.type){
+    case 'cup':
+      // cilindro h=0.12 → semialtura=0.06
+      m=new THREE.Mesh(new THREE.CylinderGeometry(.065,.05,.12,10),mat);
+      m.position.y=.06; break;
+    case 'book':
+      // caja 0.18×0.22×0.04 → semialtura=0.11
+      m=new THREE.Mesh(new THREE.BoxGeometry(.18,.22,.04),mat);
+      m.position.y=.11; break;
+    case 'vase':
+      // cilindro h=0.18 → semialtura=0.09
+      m=new THREE.Mesh(new THREE.CylinderGeometry(.04,.07,.18,8),mat);
+      m.position.y=.09; break;
+    case 'ball':
+      // esfera r=0.09 → semialtura=0.09
+      m=new THREE.Mesh(new THREE.SphereGeometry(.09,10,10),mat);
+      m.position.y=.09; break;
+    case 'box':
+      // caja 0.14×0.10×0.10 → semialtura=0.05
+      m=new THREE.Mesh(new THREE.BoxGeometry(.14,.10,.10),mat);
+      m.position.y=.05; break;
+    case 'disc':
+      // cilindro plano h=0.025 → semialtura=0.0125
+      m=new THREE.Mesh(new THREE.CylinderGeometry(.10,.10,.025,12),mat);
+      m.position.y=.0125; break;
+    case 'remote':
+      // caja 0.14×0.04×0.05 → semialtura=0.02
+      m=new THREE.Mesh(new THREE.BoxGeometry(.14,.04,.05),mat);
+      m.position.y=.02; break;
+    case 'bag':
+      // caja 0.20×0.16×0.12 → semialtura=0.08
+      m=new THREE.Mesh(new THREE.BoxGeometry(.20,.16,.12),mat);
+      m.position.y=.08; break;
+    case 'frame':
+      // caja 0.20×0.26×0.025 → semialtura=0.13
+      m=new THREE.Mesh(new THREE.BoxGeometry(.20,.26,.025),mat);
+      m.position.y=.13; break;
+    case 'key':
+      // cilindro plano h=0.015 → semialtura=0.0075
+      m=new THREE.Mesh(new THREE.CylinderGeometry(.055,.055,.015,8),mat);
+      m.position.y=.0075; break;
+    case 'towel':
+      // caja 0.28×0.05×0.16 → semialtura=0.025
+      m=new THREE.Mesh(new THREE.BoxGeometry(.28,.05,.16),mat);
+      m.position.y=.025; break;
+    case 'fork':
+      // caja estrecha 0.03×0.015×0.20 → semialtura=0.0075
+      m=new THREE.Mesh(new THREE.BoxGeometry(.03,.015,.20),mat);
+      m.position.y=.0075; break;
+    default:
+      m=new THREE.Mesh(new THREE.BoxGeometry(.12,.08,.10),mat);
+      m.position.y=.04;
+  }
+  g.add(m);
+  // anillo indicador
+  const ring=new THREE.Mesh(
+    new THREE.TorusGeometry(.14,.011,6,16),
+    new THREE.MeshBasicMaterial({color:0xffffaa,transparent:true,opacity:.8})
+  );
+  ring.rotation.x=Math.PI/2; ring.position.y=.20; ring.visible=false; g.add(ring);
+  g.userData.ring=ring;
+  return g;
+}
+
+const worldItems=[], pickables=[];
+ITEMS.forEach(def=>{
+  const grp=makeMesh(def);
+  // group.position.y = tope de la superficie → la malla interna sale hacia arriba desde ahí
+  grp.position.set(def.pos[0], def.pos[1], def.pos[2]);
+  scene.add(grp);
+  const rec={def, group:grp, ring:grp.userData.ring, taken:false, done:false, target:false};
+  worldItems.push(rec);
+  grp.traverse(o=>{if(o.isMesh){o.userData.item=rec; pickables.push(o);}});
+});
+
+/* ══════════════════════════════════════════════════════
+   SISTEMA DE TAREAS POR COLOR
+   10 tareas: las 5 primeras piden 1 color, las 5 últimas
+   piden 2 colores. Cada tarea vale 1 punto. TOTAL=10.
+   inv es array: [] vacio, [a] o [a,b].
+   targetColors = colorKeys pedidos en la tarea actual.
+══════════════════════════════════════════════════════ */
+
+// Pre-generar 10 tareas: 5 simples + 5 duales
+const taskQueue=(function(){
+  const keys=Object.keys(COLORS).sort(()=>Math.random()-.5);
+  const singles=keys.slice(0,5).map(k=>[k]);
+  const rest=keys.slice(5); // 5 colores restantes
+  // emparejamos los 5 restantes con los primeros 5 (distintos) para formar duales
+  const duals=[];
+  for(let i=0;i<5;i++) duals.push([keys[i], rest[i%rest.length]]);
+  return [...singles,...duals];
+})();
+const TOTAL = taskQueue.length; // 10
+let queueIdx = 0;
+let targetColors = []; // array de colorKeys pedidos actualmente
+
+/* ── ESTADO ── */
+let over=false, tasksDone=0, inv=[];
+let phase='idle', timeLeft=0, timerOn=false, spokeNear=false, talking=false;
+let wrongDeliveries=0;
+let lastWrongColorKey=null, repeatWrongCount=0;
+let paused=false;
+const MAX_WRONG=6;
+
+// ¿modo doble? la tarea actual pide 2 colores
+function isDual(){ return targetColors.length===2; }
+// slots llenos para el modo actual
+function invFull(){ return targetColors.length===2 ? inv.length>=2 : inv.length>=1; }
+
+function setHUD(){
+  hudEl.childNodes[0].textContent='ITEMS: '+tasksDone+' / '+TOTAL+'   MISTAKES: '+wrongDeliveries+' / '+MAX_WRONG;
+  if(timerOn){
+    const s=Math.max(0,Math.ceil(timeLeft));
+    tmEl.textContent=s+'s';
+    tmEl.className='tm'+(s<=15?' lo':'');
+  } else tmEl.textContent='';
+}
+
+function setInv(arr){
+  inv=arr;
+  if(!arr||arr.length===0){
+    invEl.textContent='INVENTORY: empty';
+  } else {
+    invEl.textContent='INVENTORY: '+arr.map(it=>COLORS[it.def.colorKey].label).join(' + ');
+  }
+}
+
+function clearTargetHighlight(){
+  worldItems.forEach(i=>{
+    i.target=false; i.ring.visible=false;
+    i.group.traverse(o=>{
+      if(o.isMesh&&o.material&&o.material.emissive) o.material.emissive.setHex(0);
+    });
+  });
+}
+
+function highlightColor(ck){
+  worldItems.forEach(i=>{
+    if(i.def.colorKey===ck && !i.taken && !i.done){
+      i.target=true; i.ring.visible=true;
+      i.group.traverse(o=>{
+        if(o.isMesh&&o.material){
+          if(!o.material.emissive){o.material=o.material.clone();o.material.emissive=new THREE.Color(0);}
+          o.material.emissive.setHex(0x1a1a1a);
+        }
+      });
+    }
+  });
+}
+
+function distXZ(ax,az,bx,bz){return Math.hypot(ax-bx,az-bz);}
+function nearDad(){return distXZ(cam.position.x,cam.position.z,DAD_POS.x,DAD_POS.z)<=3.5;}
+
+let pendingResume=null; // callback diferido si se pausa entre tareas
+
+function say(text,cb,raw){
+  talking=true;
+  const msg=raw?text:text;
+  dlgEl.textContent=msg; dlgEl.classList.add('on');
+  if(window.speechSynthesis){
+    speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(msg);
+    u.lang='en-US';u.rate=.82;u.pitch=.3;
+    const vs=speechSynthesis.getVoices();
+    const deepNames=['Google UK English Male','Microsoft David','Alex','Daniel','Fred','Ralph','Albert'];
+    let ev=vs.find(v=>deepNames.some(n=>v.name.includes(n)));
+    if(!ev) ev=vs.find(v=>v.lang.startsWith('en')&&/male|man|david|alex|daniel|fred/i.test(v.name));
+    if(!ev) ev=vs.find(v=>v.lang.startsWith('en'));
+    if(ev)u.voice=ev;
+    u.onend=done;u.onerror=done;speechSynthesis.speak(u);
+  } else setTimeout(done,2000);
+  function done(){
+    talking=false;
+    setTimeout(()=>dlgEl.classList.remove('on'),900);
+    if(cb){
+      if(paused){ pendingResume=cb; } else { cb(); }
+    }
+  }
+}
+
+function beginTask(){
+  if(queueIdx>=taskQueue.length){win();return;}
+  clearTargetHighlight();
+  targetColors=taskQueue[queueIdx++].slice();
+  targetColors.forEach(ck=>highlightColor(ck));
+  phase='talk'; timerOn=false; timeLeft=TASK_T;
+
+  let msg;
+  if(targetColors.length===2){
+    const l1=COLORS[targetColors[0]].label, l2=COLORS[targetColors[1]].label;
+    const frasesDual=[
+      'Now bring me TWO things: something '+l1+' AND something '+l2+'.',
+      'I want a '+l1+' object AND a '+l2+' one. Both. Now.',
+      'Two items this time. '+l1+' and '+l2+'. Don\'t come back with just one.',
+      l1+' and '+l2+'. Bring them both. Don\'t make me repeat myself.',
+      'Fetch me something '+l1+' and something '+l2+'. Both. Move.',
+    ];
+    msg=frasesDual[Math.floor(Math.random()*frasesDual.length)];
+  } else {
+    const cLabel=COLORS[targetColors[0]].label;
+    const frases=[
+      'Bring me something '+cLabel+'.',
+      'I want a '+cLabel+' object. Now.',
+      'Go find me something '+cLabel+'.',
+      'I need something '+cLabel+'. Hurry up.',
+      'Bring me anything '+cLabel+'.',
+    ];
+    msg=frases[Math.min(tasksDone, frases.length-1)];
+  }
+  say(msg, ()=>{phase='hunt';timerOn=true;timeLeft=TASK_T;setHUD();});
+}
+
+function tryAutoTalk(){
+  if(over||talking||phase==='dead')return;
+  if(!nearDad()){spokeNear=false;return;}
+  if(spokeNear)return;
+  spokeNear=true;
+  if(phase==='idle') beginTask();
+  else if(phase==='hunt'&&inv.length===0&&targetColors.length>0){
+    if(targetColors.length===2){
+      const l1=COLORS[targetColors[0]].label, l2=COLORS[targetColors[1]].label;
+      say('I said '+l1+' AND '+l2+'. Both. Keep looking.');
+    } else {
+      const cLabel=COLORS[targetColors[0]].label;
+      say('Where is the '+cLabel+' one? Keep looking.');
+    }
+  }
+}
+
+function deliver(){
+  if(inv.length===0){say('You\'re not carrying anything.',null,true);return;}
+
+  // Reset timer on any delivery attempt
+  timeLeft=TASK_T;
+
+  // ── MODO DUAL: necesita 2 items para entregar ──
+  if(isDual()){
+    if(inv.length<2){
+      // tiene solo 1, falta el segundo
+      const traido=COLORS[inv[0].def.colorKey].label;
+      const missing=targetColors.filter(ck=>ck!==inv[0].def.colorKey);
+      const missingLabel=missing.length>0?COLORS[missing[0]].label:'the other one';
+      const missingStr=missing.length>0?'the '+missingLabel+' one':'the other one';
+      say('You only have '+traido+'. I need both. Go get '+missingStr+' too.',null,true);
+      return;
+    }
+    // tiene 2 — evaluar
+    // Matching greedy: cada targetColor necesita exactamente 1 item distinto del inventario
+    const remaining=[...targetColors];
+    const unmatched=[];
+    for(const it of inv){
+      const ti=remaining.indexOf(it.def.colorKey);
+      if(ti>=0){ remaining.splice(ti,1); } // match consumido
+      else { unmatched.push(it); }          // item sin target
+    }
+    // remaining: colores pedidos sin cubrir; unmatched: items incorrectos traídos
+    const isCorrect=remaining.length===0&&unmatched.length===0;
+
+    if(!isCorrect){
+      wrongDeliveries++;
+      setHUD();
+      // Para el mensaje usar el primer item incorrecto, o el primero del inv si todos son "excess"
+      const badItem=unmatched.length>0?unmatched[0]:inv[0];
+      const wrongLabels=[COLORS[badItem.def.colorKey].label];
+      const correctLabels=targetColors.map(ck=>COLORS[ck].label);
+
+      if(badItem.def.colorKey===lastWrongColorKey){ repeatWrongCount++; }
+      else { lastWrongColorKey=badItem.def.colorKey; repeatWrongCount=1; }
+
+      let frases;
+      if(repeatWrongCount>=2){
+        const r=repeatWrongCount;
+        if(r===2){
+          frases=[
+            'Again with the '+wrongLabels[0]+'? That\'s wrong. I want '+correctLabels.join(' and ')+'.',
+            'You brought '+wrongLabels[0]+' again. The exact same mistake. Again.',
+            'Same wrong color, twice. '+wrongLabels[0]+' is not what I asked for.',
+          ];
+        } else if(r===3){
+          frases=[
+            'Three times with '+wrongLabels[0]+'. Three. Do you even hear me?',
+            'The '+wrongLabels[0]+' again. Are you doing this on purpose?',
+            'I said '+correctLabels.join(' and ')+'. Not '+wrongLabels[0]+'. Three times now.',
+          ];
+        } else if(r===4){
+          frases=[
+            'Four times the same wrong thing. This isn\'t stupidity. This is defiance.',
+            'The '+wrongLabels[0]+', again and again and again. I can\'t believe this.',
+            'Four times. The same color. I\'m losing my mind.',
+          ];
+        } else if(r===5){
+          frases=[
+            'Five times with '+wrongLabels[0]+'. FIVE. What is wrong with you.',
+            'Do you enjoy watching me suffer? Is that it? Five times the same mistake.',
+            'I\'m done being patient. '+wrongLabels[0]+'. Five times.',
+          ];
+        } else {
+          frases=[
+            'Over and over with the '+wrongLabels[0]+'. Over and over. Unbelievable.',
+            'You never learn. You never will. Same mistake, every single time.',
+            'The same wrong color. Again. That\'s exactly who you are.',
+          ];
+        }
+      } else {
+        const n=wrongDeliveries;
+        if(n===1){
+          frases=[
+            'That '+wrongLabels[0]+' is wrong. I asked for '+correctLabels.join(' and ')+'. Try again.',
+            'No. Not '+wrongLabels[0]+'. I need '+correctLabels.join(' and ')+'. Put it back.',
+            'Wrong. The '+wrongLabels[0]+' doesn\'t belong here. Think.',
+          ];
+        } else if(n===2){
+          frases=[
+            'Are you even listening? '+correctLabels.join(' and ')+'. Not '+wrongLabels[0]+'.',
+            'Second mistake. The '+wrongLabels[0]+' is wrong. Focus.',
+            'Twice now. You brought '+wrongLabels[0]+'. That\'s not what I said.',
+          ];
+        } else if(n===3){
+          frases=[
+            'Three mistakes. The '+wrongLabels[0]+' again. This isn\'t carelessness. This is you.',
+            'Can\'t you do this one thing right? '+wrongLabels[0]+' is WRONG.',
+            'Three times you\'ve failed. The '+wrongLabels[0]+' is not what I asked for.',
+          ];
+        } else if(n===4){
+          frases=[
+            'Four mistakes. You brought me '+wrongLabels[0]+'... again. I don\'t trust you.',
+            'The '+wrongLabels[0]+'. Four times you\'ve let me down. Four.',
+            'Do you know what it\'s like living with someone who always fails like this?',
+          ];
+        } else if(n===5){
+          frases=[
+            'Five mistakes. The '+wrongLabels[0]+'. You embarrass me.',
+            'Your mother was right about you. Five mistakes, and still '+wrongLabels[0]+'.',
+            'I don\'t know if you\'re careless or doing this to hurt me. '+wrongLabels[0]+'. Five times.',
+          ];
+        } else {
+          frases=[
+            'Six mistakes. The '+wrongLabels[0]+'. That says everything. It\'s over.',
+            'You\'re useless. The '+wrongLabels[0]+', always the wrong thing. It\'s over.',
+            'Same as always. A failure. The '+wrongLabels[0]+'. It\'s over.',
+          ];
+        }
+      }
+
+      const msg=frases[Math.floor(Math.random()*frases.length)];
+      // devolver todos al mundo y restaurar highlights
+      inv.forEach(it=>{it.taken=false;it.group.visible=true;});
+      setInv([]);
+      clearTargetHighlight();
+      targetColors.forEach(ck=>highlightColor(ck));
+      if(wrongDeliveries>=MAX_WRONG){ say(msg,()=>setTimeout(die,600),true); }
+      else { say(msg,null,true); }
+      return;
+    }
+
+    // ambos correctos
+    lastWrongColorKey=null; repeatWrongCount=0;
+    inv.forEach(it=>{it.done=true;it.group.visible=false;});
+    clearTargetHighlight(); setInv([]); tasksDone+=1; setHUD();
+    phase='talk'; timerOn=false; targetColors=[];
+
+  } else {
+  // ── MODO SIMPLE: 1 item ──
+    const it=inv[0];
+    if(it.def.colorKey!==targetColors[0]){
+      wrongDeliveries++;
+      setHUD();
+      const pedido=COLORS[targetColors[0]].label;
+      const traido=COLORS[it.def.colorKey].label;
+
+      if(it.def.colorKey===lastWrongColorKey){ repeatWrongCount++; }
+      else { lastWrongColorKey=it.def.colorKey; repeatWrongCount=1; }
+
+      let frases;
+      if(repeatWrongCount>=2){
+        const r=repeatWrongCount;
+        if(r===2){
+          frases=[
+            'That\'s '+traido+' again. The exact same wrong one.',
+            'You just brought me that. Are you not even looking?',
+            'Same mistake, twice in a row.',
+          ];
+        } else if(r===3){
+          frases=[
+            'Third time with '+traido+'. The exact same wrong color.',
+            'You\'re not even trying anymore, are you?',
+            'Twice wasn\'t enough. Now three.',
+          ];
+        } else if(r===4){
+          frases=[
+            'Four times the same wrong thing. This isn\'t an accident.',
+            'I don\'t think you even understand what I\'m saying to you.',
+            'Same color. Again. Again.',
+          ];
+        } else if(r===5){
+          frases=[
+            'Five times. The same mistake, five times.',
+            'Are you doing this on purpose, just to upset me?',
+            'I\'m starting to lose what little patience I had left for you.',
+          ];
+        } else {
+          frases=[
+            'The same wrong color, over and over. Unbelievable.',
+            'You never learn. Not once.',
+            'Same thing, again and again. That\'s exactly who you are.',
+          ];
+        }
+      } else {
+        const n=wrongDeliveries;
+        if(n===1){
+          frases=[
+            'That\'s '+traido+'. I asked for '+pedido+'. Try again.',
+            'No. '+pedido+', not '+traido+'. Put it back.',
+            'Wrong. '+pedido+'. Take your time.',
+          ];
+        } else if(n===2){
+          frases=[
+            'Are you even listening? '+pedido+'. I\'ll say it again.',
+            'Twice now. Is it really that hard to listen?',
+            'Another mistake. Focus.',
+          ];
+        } else if(n===3){
+          frases=[
+            'Three mistakes. This isn\'t carelessness anymore. This is you.',
+            'Can\'t you do one single thing right?',
+            'Always the same. Even when I make it clear.',
+          ];
+        } else if(n===4){
+          frases=[
+            'Four times. You weren\'t this clumsy when you were small.',
+            'Do you know what it\'s like living with someone who always fails?',
+            'Four mistakes. And you wonder why I don\'t trust you.',
+          ];
+        } else if(n===5){
+          frases=[
+            'Five. Five mistakes. You embarrass me.',
+            'Your mother was right about you.',
+            'I don\'t know if you\'re careless or doing this to hurt me.',
+          ];
+        } else {
+          frases=[
+            'Six mistakes. That says everything. It\'s over.',
+            'You\'re useless. You always have been. It\'s over.',
+            'Same as always. A failure. It\'s over.',
+          ];
+        }
+      }
+
+      const msg=frases[Math.floor(Math.random()*frases.length)];
+      it.taken=false; it.group.visible=true; setInv([]);
+      if(wrongDeliveries>=MAX_WRONG){ say(msg,()=>setTimeout(die,600),true); }
+      else { say(msg,null,true); }
+      return;
+    }
+
+    // correcto
+    lastWrongColorKey=null; repeatWrongCount=0;
+    it.done=true; it.group.visible=false;
+    clearTargetHighlight(); setInv([]); tasksDone++; setHUD();
+    phase='talk'; timerOn=false; targetColors=[];
+  }
+
+  // ── Frase de éxito (compartida por ambos modos) ──
+  const frasesOk=[
+    // 1
+    ['Good.', 'Correct.', 'That\'s the one.'],
+    // 2
+    ['Well done.', 'That\'s it, yes.', 'Good boy.'],
+    // 3
+    ['Good job, son.', 'That\'s what I like to see.', 'Very well done, little one.'],
+    // 4
+    ['You\'re smart, did you know that?', 'You do it so well, sweetheart.', 'Dad is proud of you.'],
+    // 5
+    ['That\'s it, my boy.', 'How good you are, my love.', 'Dad loves you so much when you do things right.'],
+    // 6
+    ['You\'re the best son in the world.', 'No one would do it as well as you, my love.', 'Dad is so very happy with you.'],
+    // 7
+    ['My perfect little one.', 'I\'ll hold you tight after this, okay?', 'I\'m so proud of you, sweetheart. So proud.'],
+    // 8
+    ['You\'re everything Dad needs, my darling.', 'My little champion. My heart.', 'Only you know how to fill my heart like this.'],
+    // 9
+    ['No one like you, my love. No one in the world.', 'Dad is never going to leave you. You know that, right?', 'You\'re perfect. You always have been. I love you so much.'],
+    // 10
+    ['You did everything right. Dad will never forget this, my love.', 'You\'re the best thing I have. The only truly good thing in my life.', 'My boy. My perfect, precious boy. I adore you.'],
+  ];
+
+  const idx=Math.min(tasksDone-1, frasesOk.length-1);
+  const pool=frasesOk[idx];
+  const ok=pool[Math.floor(Math.random()*pool.length)];
+
+  if(tasksDone>=TOTAL){say(ok,()=>setTimeout(win,700),true);return;}
+  say(ok,()=>setTimeout(beginTask,400),true);
+}
+
+function die(){
+  if(over)return; over=true; phase='dead'; timerOn=false;
+  window.speechSynthesis&&speechSynthesis.cancel();
+  father.group.position.set(cam.position.x,0,cam.position.z-1);
+  dngEl.style.opacity='1';
+  beepDie();
+  setTimeout(()=>{
+    const motivo = wrongDeliveries>=MAX_WRONG ? 'TOO MANY MISTAKES' : 'TIME RAN OUT';
+    endEl.innerHTML='<div style="color:#333;font:700 13px Courier New,mono;letter-spacing:5px;text-align:center;">YOU DISOBEYED<br><br><span style="font-size:10px;color:#222;">'+motivo+'</span></div>';
+    endEl.classList.add('on');
+    setTimeout(()=>window.close(),4000);
+  },1800);
+}
+
+function win(){
+  if(over)return; over=true; timerOn=false;
+  endEl.innerHTML='<div style="color:#555;font:700 14px Courier New,mono;letter-spacing:5px;text-align:center;">YOU OBEYED<br><br><span style="font-size:10px;color:#333;">'+TOTAL+' items delivered</span></div>';
+  endEl.classList.add('on');
+  setTimeout(()=>window.close(),4000);
+}
+
+/* ── Audio ── */
+let actx=null;
+function ac(){if(!actx)actx=new(window.AudioContext||window.webkitAudioContext)();return actx;}
+function beepDie(){const a=ac(),o=a.createOscillator(),g=a.createGain();o.type='sawtooth';o.frequency.setValueAtTime(80,a.currentTime);o.frequency.linearRampToValueAtTime(18,a.currentTime+1);g.gain.setValueAtTime(.5,a.currentTime);g.gain.linearRampToValueAtTime(0,a.currentTime+1);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+1);}
+function beepPick(){const a=ac(),o=a.createOscillator(),g=a.createGain();o.type='sine';o.frequency.setValueAtTime(420,a.currentTime);o.frequency.exponentialRampToValueAtTime(880,a.currentTime+.2);g.gain.setValueAtTime(.12,a.currentTime);g.gain.linearRampToValueAtTime(0,a.currentTime+.25);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.25);}
+
+/* ══════════════════════════════════════════════════════
+   MOVIMIENTO (planta única, y=EYE constante)
+══════════════════════════════════════════════════════ */
+let yaw=Math.PI, pitch=-.05;
+
+function resolveWalls(nx,nz){
+  for(const w of walls){
+    if(nx+PR<=w.x0||nx-PR>=w.x1||nz+PR<=w.z0||nz-PR>=w.z1) continue;
+    const dL=(nx+PR)-w.x0, dR=w.x1-(nx-PR);
+    const dF=(nz+PR)-w.z0, dB=w.z1-(nz-PR);
+    const mn=Math.min(dL,dR,dF,dB);
+    if(mn===dL)nx-=dL; else if(mn===dR)nx+=dR;
+    else if(mn===dF)nz-=dF; else nz+=dB;
+  }
+  return{x:nx,z:nz};
+}
+
+/* ── Input ── */
+const keys={};
+addEventListener('keydown',e=>{
+  keys[e.code]=true;
+  ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)&&e.preventDefault();
+  if((e.code==='KeyP'||e.code==='Escape')&&!over){
+    paused=!paused;
+    pauseEl.classList.toggle('on',paused);
+    if(paused){
+      // pausar speech synthesis si está hablando
+      if(window.speechSynthesis&&speechSynthesis.speaking) speechSynthesis.pause();
+      // liberar pointer lock al pausar
+      if(document.pointerLockElement===canvas) document.exitPointerLock();
+    } else {
+      // reanudar speech synthesis si estaba en pausa
+      if(window.speechSynthesis&&speechSynthesis.paused) speechSynthesis.resume();
+      // reset del clock para que dt no acumule el tiempo pausado
+      clock.getDelta();
+      canvas.focus();
+      // ejecutar callback diferido si había uno pendiente
+      if(pendingResume){ const fn=pendingResume; pendingResume=null; fn(); }
+    }
+  }
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+
+let drag=false,lx=0,ly=0;
+canvas.addEventListener('mousedown',e=>{if(e.button===0)drag=true;lx=e.clientX;ly=e.clientY;canvas.focus();});
+addEventListener('mouseup',()=>drag=false);
+addEventListener('mousemove',e=>{
+  if(over||paused)return;
+  if(document.pointerLockElement===canvas){yaw-=e.movementX*.0022;pitch-=e.movementY*.002;}
+  else if(drag){yaw-=(e.clientX-lx)*.0025;pitch-=(e.clientY-ly)*.002;}
+  pitch=Math.max(-1.1,Math.min(1.1,pitch));
+  lx=e.clientX;ly=e.clientY;
+});
+
+const ray=new THREE.Raycaster();
+const CENTER=new THREE.Vector2(0,0);
+
+function updateCrosshair(){
+  if(over||phase!=='hunt'||invFull()){
+    xhEl.style.background='rgba(255,255,255,.4)';
+    xhEl.style.transform='translate(-50%,-50%) scale(1)';
+    return;
+  }
+  ray.setFromCamera(CENTER,cam);
+  const hits=ray.intersectObjects(pickables,false);
+  let aimed=false, aimedRight=false;
+  for(const h of hits){
+    if(h.distance>5.5)break;
+    const it=h.object.userData.item;
+    if(it&&!it.taken&&!it.done){
+      aimed=true;
+      if(it.target) aimedRight=true;
+      break;
+    }
+  }
+  xhEl.style.background=aimedRight?'rgba(255,220,80,.95)':aimed?'rgba(200,200,255,.8)':'rgba(255,255,255,.4)';
+  xhEl.style.transform=aimed?'translate(-50%,-50%) scale(2)':'translate(-50%,-50%) scale(1)';
+}
+
+canvas.addEventListener('click',e=>{
+  canvas.focus();
+  if(canvas.requestPointerLock) canvas.requestPointerLock();
+  if(over||paused)return;
+  ray.setFromCamera(CENTER,cam);
+  if(nearDad()){
+    if(inv.length>0&&phase==='hunt'){deliver();return;}
+    if(phase==='idle'){beginTask();return;}
+  }
+  if(phase!=='hunt'||invFull())return;
+  const hits=ray.intersectObjects(pickables,false);
+  for(const h of hits){
+    if(h.distance>5.5)break;
+    const it=h.object.userData.item;
+    if(!it||it.taken||it.done)continue;
+    it.taken=true; it.group.visible=false; setInv([...inv,it]); beepPick(); return;
+  }
+});
+
+/* ── Loop ── */
+const clock=new THREE.Clock();
+
+function boot(){
+  cam.position.set(SPAWN.x,SPAWN.y,SPAWN.z);
+  ac().resume().catch(()=>{});
+  if(window.speechSynthesis)speechSynthesis.getVoices();
+  setHUD(); loadEl.style.display='none'; canvas.focus();
+}
+
+function tick(){
+  requestAnimationFrame(tick);
+  const dt=Math.min(clock.getDelta(),.05);
+  if(!over && !paused){
+    if(keys['ArrowLeft'])yaw+=dt*1.5;
+    if(keys['ArrowRight'])yaw-=dt*1.5;
+    cam.rotation.set(pitch,yaw,0,'YXZ');
+    let mx=0,mz=0;
+    if(keys['KeyW']||keys['ArrowUp'])   mz= 1;
+    if(keys['KeyS']||keys['ArrowDown']) mz=-1;
+    if(keys['KeyA']) mx=-1;
+    if(keys['KeyD']) mx= 1;
+    const len=Math.hypot(mx,mz);
+    if(len>.04){
+      const sp=(3.0+len*1.5)*dt;
+      const fx=-Math.sin(yaw),fz=-Math.cos(yaw);
+      const rx= Math.cos(yaw),rz=-Math.sin(yaw);
+      const r=resolveWalls(
+        cam.position.x+(fx*mz+rx*mx)*sp,
+        cam.position.z+(fz*mz+rz*mx)*sp
+      );
+      cam.position.x=r.x; cam.position.z=r.z; cam.position.y=EYE;
+    }
+    tryAutoTalk();
+    updateCrosshair();
+    if(timerOn&&phase==='hunt'){
+      timeLeft-=dt;
+      if(timeLeft<=0)die();
+      setHUD();
+    }
+    // animar anillos de todos los targets activos
+    const t=Date.now()*.005;
+    worldItems.forEach(i=>{
+      if(i.target&&!i.taken){
+        i.ring.visible=true;
+        i.ring.rotation.z=t;
+        i.ring.material.opacity=.45+Math.sin(t*2+i.def.pos[0])*.3;
+        i.group.position.y=i.def.pos[1]+Math.sin(t+i.def.pos[0])*.015;
+      }
+    });
+    father.head.rotation.z=.12+Math.sin(clock.elapsedTime*.5)*.07;
+    father.eGlow.intensity=1.3+Math.sin(clock.elapsedTime*2)*.3;
+  }
+  renderer.render(scene,cam);
+}
+
+addEventListener('resize',()=>{
+  cam.aspect=innerWidth/innerHeight;
+  cam.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+
+boot(); tick();
+})();
+</script>
+</body>
+</html>
